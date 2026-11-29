@@ -51,7 +51,10 @@ M.LIST = {
 	-- Settings shows it and no other takes its key; it acts while a browser
 	-- tab shows.)
 	{ id = "panel.annotate", title = "Annotate Element", key = "cmd+shift+i", group = "Panels", menu = "View", elsewhere = true },
-	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "cmd+t", group = "Panels", menu = "File", elsewhere = true },
+	-- workbench: ⌘T is a new chat tab (iTerm's); the browser's moves to ⌘⇧T.
+	{ id = "shell.new_tab", title = "New tab", key = "cmd+t", group = "Sessions", menu = "File" },
+	{ id = "shell.ctrl_c", title = "Clear draft, else stop the run", key = "ctrl+c", group = "Sessions", menu = "Edit" },
+	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "cmd+shift+t", group = "Panels", menu = "File", elsewhere = true },
 	{ id = "panel.focus_address", title = "Open Location", key = "cmd+l", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "panel.reload_page", title = "Reload Page", key = "cmd+shift+r", group = "Panels", menu = "View", elsewhere = true },
 	{ id = "shell.next_session", title = "Next session", key = "ctrl+tab", group = "Go", menu = "Go", reserved = true },

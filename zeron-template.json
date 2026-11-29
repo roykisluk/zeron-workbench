@@ -1,8 +1,8 @@
 {
   "author": "roykisluk",
-  "description": "Zeron with iTerm-style panes (⌘D / ⌘⇧D split with a new chat, ⌘⇧↩ maximize), finished chats opening beside you, devices in the ⌘K project list, and a Branches tree of your forks in the side panel.",
+  "description": "Zeron with iTerm-style panes (⌘D / ⌘⇧D split with a new chat, ⌘⇧↩ maximize), finished chats opening beside you, devices in the ⌘K project list, a Branches tree of your forks in the side panel, ⌘T tabs, Ctrl+C, and typed /rename, /model, /effort.",
   "id": "workbench",
   "name": "Workbench",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "zeron_version": "0.3.21"
 }

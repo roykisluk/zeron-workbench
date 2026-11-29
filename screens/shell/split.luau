@@ -71,6 +71,11 @@ do
 		trees:set(open_tabs)
 	end
 end
+-- workbench: tabs made with ⌘T (and the one ⌘T was pressed in), by key: kept as
+-- iTerm keeps tabs, where Zeron keeps only one tab for a chat alone.
+local kept_tabs = ui.persist("workbench_kept_tabs", {} :: { [string]: boolean })
+-- workbench: the chat ⌘T just made, to open in a tab of its own.
+local new_tab_for: string? = nil
 -- (The tabs' order before a tab was a thing of its own: `trees` held only splits.)
 local old_order = ui.persist("shell_session_tabs", {} :: { string })
 
@@ -508,9 +513,23 @@ ui.effect(function()
 		local tab = leaf(id)
 		tab.key = fresh_key(id, list)
 		local more: { Node } = {}
+		-- workbench: ⌘T's chat goes in a new kept tab at the end.
 		local placed = false
+		if new_tab_for == id then
+			new_tab_for = nil
+			local k = table.clone(kept_tabs:peek())
+			k[tab.key :: string] = true
+			ui.batch(function()
+				kept_tabs:set(k)
+				local out = table.clone(list)
+				table.insert(out, tab)
+				trees:set(out)
+			end)
+			return
+		end
+		local kept = kept_tabs:peek()
 		for _, other in list do
-			if #leaves(other) >= 2 then
+			if #leaves(other) >= 2 or kept[key_of(other)] then -- workbench: kept tabs stay
 				table.insert(more, other)
 			elseif not placed then
 				table.insert(more, tab)
@@ -528,10 +547,11 @@ end)
 ui.effect(function()
 	local list = trees:get()
 	local focused = M.focused:peek()
+	local kept = kept_tabs:get() -- workbench
 	local keep: Node? = nil
 	local alone = 0
 	for _, t in list do
-		if #leaves(t) == 1 then
+		if #leaves(t) == 1 and not kept[key_of(t)] then -- workbench: kept tabs aren't pruned
 			alone += 1
 			if not (keep and focused and holds(keep, focused)) then
 				keep = t
@@ -543,12 +563,25 @@ ui.effect(function()
 	end
 	local out: { Node } = {}
 	for _, t in list do
-		if #leaves(t) >= 2 or t == keep then
+		if #leaves(t) >= 2 or t == keep or kept[key_of(t)] then -- workbench
 			table.insert(out, t)
 		end
 	end
 	trees:set(out)
 end)
+
+-- workbench: ⌘T. The tab showing is kept, and chat `id` (just made) opens in a
+-- new tab of its own.
+function M.new_tab(id: string)
+	local cur = M.current_key()
+	if cur then
+		local k = table.clone(kept_tabs:peek())
+		k[cur] = true
+		kept_tabs:set(k)
+	end
+	new_tab_for = id
+	route.open_session(id)
+end
 
 -- The tabs open, in their order, by key.
 M.tabs = steady(function(): { string }
@@ -574,6 +607,12 @@ end
 -- Those tabs closed, and forgotten: a chat of theirs opened again gets a tab of its
 -- own.
 function M.close_tabs(keys: { string })
+	-- workbench: a closed tab is no longer kept.
+	local k = table.clone(kept_tabs:peek())
+	for _, key in keys do
+		k[key] = nil
+	end
+	kept_tabs:set(k)
 	local list: { Node } = {}
 	for _, t in trees:peek() do
 		if not table.find(keys, key_of(t)) then

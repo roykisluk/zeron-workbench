@@ -270,7 +270,9 @@ return function(): Node
 			if c.id == p.id then
 				split_pending:set(nil)
 				local splits: any = boundary.load("@app/screens/shell/split")
-				if splits then
+				if splits and p.side == "tab" then
+					splits.new_tab(p.id) -- workbench: ⌘T
+				elseif splits then
 					splits.drop(p.id, p.beside, p.side, true)
 				end
 				return
@@ -282,7 +284,12 @@ return function(): Node
 		local store: any = boundary.load("@app/screens/chat/store")
 		local here = route.session:peek()
 		local focused = if splits then splits.focused:peek() else nil
-		if not (splits and store and here and focused) or not splits.can_take("") then
+		-- workbench: ⌘T on a new chat's page: just that page.
+		if side == "tab" and not (splits and store and here and focused) then
+			route.new_chat()
+			return
+		end
+		if not (splits and store and here and focused) or (side ~= "tab" and not splits.can_take("")) then
 			return
 		end
 		splits.unzoom()
@@ -342,6 +349,29 @@ return function(): Node
 	end
 	runs["shell.split_down"] = function()
 		split_new("bottom")
+	end
+	-- workbench: ⌘T, a new chat (where this one works) in a tab of its own.
+	runs["shell.new_tab"] = function()
+		split_new("tab")
+	end
+	-- workbench: Ctrl+C as in Claude Code's terminal: a draft is cleared;
+	-- an empty one stops the focused chat's run. (Not reserved, so a focused
+	-- terminal gets Ctrl+C first.)
+	runs["shell.ctrl_c"] = function()
+		local shared: any = boundary.load("@app/screens/chat/shared")
+		if shared and shared.text:peek() ~= "" then
+			ui.batch(function()
+				shared.text:set("")
+				shared.atoms:set({})
+			end)
+			return
+		end
+		local splits: any = boundary.load("@app/screens/shell/split")
+		local store: any = boundary.load("@app/screens/chat/store")
+		local id = (if splits then splits.focused:peek() else nil) or route.current:peek().session
+		if store and id then
+			store.interrupt(id)
+		end
 	end
 	runs["shell.zoom_pane"] = function()
 		local splits: any = boundary.load("@app/screens/shell/split")

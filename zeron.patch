@@ -10,7 +10,7 @@
  			if splits and focused and splits.shown:peek() ~= nil then
  				splits.close(focused)
  				return
-@@ -252,6 +255,100 @@
+@@ -252,6 +255,130 @@
  	end
  	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
  	runs["shell.toggle_terminal"] = panel_call("toggle_terminal")
@@ -29,7 +29,9 @@
 +			if c.id == p.id then
 +				split_pending:set(nil)
 +				local splits: any = boundary.load("@app/screens/shell/split")
-+				if splits then
++				if splits and p.side == "tab" then
++					splits.new_tab(p.id) -- workbench: ⌘T
++				elseif splits then
 +					splits.drop(p.id, p.beside, p.side, true)
 +				end
 +				return
@@ -41,7 +43,12 @@
 +		local store: any = boundary.load("@app/screens/chat/store")
 +		local here = route.session:peek()
 +		local focused = if splits then splits.focused:peek() else nil
-+		if not (splits and store and here and focused) or not splits.can_take("") then
++		-- workbench: ⌘T on a new chat's page: just that page.
++		if side == "tab" and not (splits and store and here and focused) then
++			route.new_chat()
++			return
++		end
++		if not (splits and store and here and focused) or (side ~= "tab" and not splits.can_take("")) then
 +			return
 +		end
 +		splits.unzoom()
@@ -102,6 +109,29 @@
 +	runs["shell.split_down"] = function()
 +		split_new("bottom")
 +	end
++	-- workbench: ⌘T, a new chat (where this one works) in a tab of its own.
++	runs["shell.new_tab"] = function()
++		split_new("tab")
++	end
++	-- workbench: Ctrl+C as in Claude Code's terminal: a draft is cleared;
++	-- an empty one stops the focused chat's run. (Not reserved, so a focused
++	-- terminal gets Ctrl+C first.)
++	runs["shell.ctrl_c"] = function()
++		local shared: any = boundary.load("@app/screens/chat/shared")
++		if shared and shared.text:peek() ~= "" then
++			ui.batch(function()
++				shared.text:set("")
++				shared.atoms:set({})
++			end)
++			return
++		end
++		local splits: any = boundary.load("@app/screens/shell/split")
++		local store: any = boundary.load("@app/screens/chat/store")
++		local id = (if splits then splits.focused:peek() else nil) or route.current:peek().session
++		if store and id then
++			store.interrupt(id)
++		end
++	end
 +	runs["shell.zoom_pane"] = function()
 +		local splits: any = boundary.load("@app/screens/shell/split")
 +		if splits and splits.toggle_zoom then
@@ -113,7 +143,7 @@
  	runs["shell.model_picker"] = function()
 --- a/screens/shell/keys.luau
 +++ b/screens/shell/keys.luau
-@@ -42,6 +42,11 @@
+@@ -42,11 +42,19 @@
  	{ id = "shell.toggle_files", title = "Toggle panel", key = "cmd+r", group = "Panels", menu = "View", reserved = true },
  	{ id = "shell.toggle_files_tab", title = "Toggle files", key = "cmd+e", group = "Panels", menu = "View", reserved = true },
  	{ id = "shell.toggle_terminal", title = "Toggle terminal", key = "cmd+j", group = "Panels", menu = "View", reserved = true },
@@ -125,7 +155,16 @@
  	-- (The browser tab's own command, screens/panel/browser: listed here so
  	-- Settings shows it and no other takes its key; it acts while a browser
  	-- tab shows.)
-@@ -65,7 +70,9 @@
+ 	{ id = "panel.annotate", title = "Annotate Element", key = "cmd+shift+i", group = "Panels", menu = "View", elsewhere = true },
+-	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "cmd+t", group = "Panels", menu = "File", elsewhere = true },
++	-- workbench: ⌘T is a new chat tab (iTerm's); the browser's moves to ⌘⇧T.
++	{ id = "shell.new_tab", title = "New tab", key = "cmd+t", group = "Sessions", menu = "File" },
++	{ id = "shell.ctrl_c", title = "Clear draft, else stop the run", key = "ctrl+c", group = "Sessions", menu = "Edit" },
++	{ id = "panel.new_browser_tab", title = "New Browser Tab", key = "cmd+shift+t", group = "Panels", menu = "File", elsewhere = true },
+ 	{ id = "panel.focus_address", title = "Open Location", key = "cmd+l", group = "Panels", menu = "View", elsewhere = true },
+ 	{ id = "panel.reload_page", title = "Reload Page", key = "cmd+shift+r", group = "Panels", menu = "View", elsewhere = true },
+ 	{ id = "shell.next_session", title = "Next session", key = "ctrl+tab", group = "Go", menu = "Go", reserved = true },
+@@ -65,7 +73,9 @@
  		{ id = "shell.settings", title = "Settings", key = "cmd+,", group = "App", menu = "Application", reserved = true },
  		{ id = "shell.find", title = "Find", key = "cmd+f", group = "App", menu = "Edit" },
  		-- (Held: screens/chat/dictation makes its command.)
@@ -138,16 +177,108 @@
  		{ id = "shell.reload", title = "Reload Zeron", key = "", group = "App", menu = "View" },
 --- a/screens/shell/split.luau
 +++ b/screens/shell/split.luau
-@@ -603,10 +603,28 @@
- 	trees:set(list)
+@@ -71,6 +71,11 @@
+ 		trees:set(open_tabs)
+ 	end
  end
++-- workbench: tabs made with ⌘T (and the one ⌘T was pressed in), by key: kept as
++-- iTerm keeps tabs, where Zeron keeps only one tab for a chat alone.
++local kept_tabs = ui.persist("workbench_kept_tabs", {} :: { [string]: boolean })
++-- workbench: the chat ⌘T just made, to open in a tab of its own.
++local new_tab_for: string? = nil
+ -- (The tabs' order before a tab was a thing of its own: `trees` held only splits.)
+ local old_order = ui.persist("shell_session_tabs", {} :: { string })
  
+@@ -508,9 +513,23 @@
+ 		local tab = leaf(id)
+ 		tab.key = fresh_key(id, list)
+ 		local more: { Node } = {}
++		-- workbench: ⌘T's chat goes in a new kept tab at the end.
+ 		local placed = false
++		if new_tab_for == id then
++			new_tab_for = nil
++			local k = table.clone(kept_tabs:peek())
++			k[tab.key :: string] = true
++			ui.batch(function()
++				kept_tabs:set(k)
++				local out = table.clone(list)
++				table.insert(out, tab)
++				trees:set(out)
++			end)
++			return
++		end
++		local kept = kept_tabs:peek()
+ 		for _, other in list do
+-			if #leaves(other) >= 2 then
++			if #leaves(other) >= 2 or kept[key_of(other)] then -- workbench: kept tabs stay
+ 				table.insert(more, other)
+ 			elseif not placed then
+ 				table.insert(more, tab)
+@@ -528,10 +547,11 @@
+ ui.effect(function()
+ 	local list = trees:get()
+ 	local focused = M.focused:peek()
++	local kept = kept_tabs:get() -- workbench
+ 	local keep: Node? = nil
+ 	local alone = 0
+ 	for _, t in list do
+-		if #leaves(t) == 1 then
++		if #leaves(t) == 1 and not kept[key_of(t)] then -- workbench: kept tabs aren't pruned
+ 			alone += 1
+ 			if not (keep and focused and holds(keep, focused)) then
+ 				keep = t
+@@ -543,12 +563,25 @@
+ 	end
+ 	local out: { Node } = {}
+ 	for _, t in list do
+-		if #leaves(t) >= 2 or t == keep then
++		if #leaves(t) >= 2 or t == keep or kept[key_of(t)] then -- workbench
+ 			table.insert(out, t)
+ 		end
+ 	end
+ 	trees:set(out)
+ end)
++
++-- workbench: ⌘T. The tab showing is kept, and chat `id` (just made) opens in a
++-- new tab of its own.
++function M.new_tab(id: string)
++	local cur = M.current_key()
++	if cur then
++		local k = table.clone(kept_tabs:peek())
++		k[cur] = true
++		kept_tabs:set(k)
++	end
++	new_tab_for = id
++	route.open_session(id)
++end
+ 
+ -- The tabs open, in their order, by key.
+ M.tabs = steady(function(): { string }
+@@ -574,6 +607,12 @@
+ -- Those tabs closed, and forgotten: a chat of theirs opened again gets a tab of its
+ -- own.
+ function M.close_tabs(keys: { string })
++	-- workbench: a closed tab is no longer kept.
++	local k = table.clone(kept_tabs:peek())
++	for _, key in keys do
++		k[key] = nil
++	end
++	kept_tabs:set(k)
+ 	local list: { Node } = {}
+ 	for _, t in trees:peek() do
+ 		if not table.find(keys, key_of(t)) then
+@@ -601,7 +640,22 @@
+ 	local moved = table.remove(list, from)
+ 	table.insert(list, to, moved :: Node)
+ 	trees:set(list)
++end
++
 +-- workbench: the tab (its key) maximized, its focused chat shown alone. A view only:
 +-- `trees` keeps the split, so un-maximizing brings it back as it was.
 +M.zoomed = ui.state("iterm_panes_zoomed", nil :: string?)
 +function M.unzoom()
 +	M.zoomed:set(nil)
-+end
+ end
 +function M.toggle_zoom()
 +	local key = M.current_key()
 +	if M.zoomed:peek() ~= nil then
@@ -156,18 +287,20 @@
 +		M.zoomed:set(key)
 +	end
 +end
-+
+ 
  M.shown = steady(function(): Node?
  	local id = M.focused:get()
- 	local current = M.current:get()
+@@ -609,6 +663,9 @@
  	if not id or not current then
-+		return nil
-+	end
-+	if M.zoomed:get() == key_of(current) then
  		return nil
  	end
++	if M.zoomed:get() == key_of(current) then
++		return nil
++	end
  	-- (Its chats deleted since are left out.)
-@@ -913,6 +931,7 @@
+ 	local t: Node? = current
+ 	local there = known:get()
+@@ -913,6 +970,7 @@
  	if id == target then
  		return
  	end
@@ -175,7 +308,7 @@
  	local focused = M.focused:peek()
  	if not focused or not M.can_take(id) then
  		return
-@@ -961,6 +980,7 @@
+@@ -961,6 +1019,7 @@
  	if not M.can_join(id, key) then
  		return
  	end
@@ -183,7 +316,7 @@
  	local list = taken_out(trees:peek(), id, key)
  	local out: { Node } = {}
  	for _, t in list do
-@@ -977,6 +997,7 @@
+@@ -977,6 +1036,7 @@
  end
  
  function M.close(id: string)
@@ -264,7 +397,99 @@
  	end
  	table.insert(
  		parts,
---- a/screens/panel/branches.luau
+--- a/screens/chat/zeron_commands.luau
++++ b/screens/chat/zeron_commands.luau
+@@ -24,8 +24,15 @@
+ 	{ name = "terminal", detail = "Zeron: open a terminal", chat = true },
+ 	{ name = "rename", detail = "Zeron: rename this conversation", chat = true },
+ 	{ name = "stop", detail = "Zeron: stop the active run", chat = true },
++	-- workbench: `/effort` alone opens the picker; `/effort high` sets it.
++	{ name = "effort", detail = "Zeron: set reasoning effort (/effort high)", chat = true },
+ } :: { Command }
+ 
++-- workbench: these keep their own name even when the agent lists one too.
++-- Claude Code's /rename, /model, /effort... only work in its terminal UI;
++-- sent as words they do nothing, so Zeron's does the job instead.
++local WINS: { [string]: boolean } = { rename = true, model = true, stop = true, new = true, resume = true, effort = true }
++
+ -- The rows the `/` list ends with: Zeron's commands, named clear of the
+ -- agent's (`taken`: the names it uses), in a chat or not. (Each `detail`
+ -- in the locale shown, chat.zeron_commands.<name>; the catalog keeps the
+@@ -37,13 +44,13 @@
+ 			continue
+ 		end
+ 		local name = c.name
+-		while taken[name] do
++		while taken[name] and not WINS[c.name] do -- workbench: WINS keep their name
+ 			name = `zeron:{name}`
+ 		end
+ 		table.insert(out, {
+ 			value = name,
+ 			label = `/{name}`,
+-			detail = locale.s(`chat.zeron_commands.{c.name}`),
++			detail = if c.name == "effort" then c.detail else locale.s(`chat.zeron_commands.{c.name}`), -- workbench: no locale key
+ 			icon = "command",
+ 			-- (Taken, its token goes: ds/mention_tokens.)
+ 			consume = true,
+@@ -56,24 +63,54 @@
+ -- The command a whole draft is, if any: its own token, nothing before it
+ -- (a draft indented is words, as Zeron's reads it), only space after.
+ function M.of_text(text: string, rows: { any }): string?
+-	local token = string.match(text, "^/([%w%./_:%-]+)%s*$")
++	-- workbench: `/effort high` carries its word: "effort high" goes to run.
++	local token, arg = string.match(text, "^/([%w%./_:%-]+)%s*(%w*)%s*$")
+ 	if not token then
+ 		return nil
+ 	end
+ 	for _, r in rows do
+ 		if r.zeron and r.value == token then
+-			return r.zeron
++			if r.zeron == "effort" and arg ~= "" then
++				return `effort {string.lower(arg)}`
++			end
++			return if arg == "" then r.zeron else nil
+ 		end
+ 	end
+ 	return nil
+ end
+ 
++-- workbench: a session's effort set to `level` if its model offers it.
++-- True if it did; false sends the caller to the picker.
++local function set_effort(session: string, level: string): boolean
++	local store: any = (require :: any)("@app/screens/chat/store")
++	local s = store.session:peek()
++	if not s or s.id ~= session or not s.model then
++		return false
++	end
++	for _, m in store.catalog:peek().models do
++		if m.value == s.model then
++			for _, e in m.efforts or {} do
++				if e.value == level then
++					store.configure(session, { effort = level })
++					return true
++				end
++			end
++		end
++	end
++	return false
++end
++
+ -- Runs Zeron's command `name` for the chat `session` (if one is open).
+ -- (Its modules looked up as it runs: the shell's and the panel's require
+ -- the chat page's.)
+ function M.run(name: string, session: string?)
+ 	local req: any = require
+-	if name == "model" then
++	-- workbench: "effort <level>" from of_text.
++	local level = string.match(name, "^effort (%w+)$")
++	if level and session and set_effort(session, level) then
++		return
++	end
++	if name == "model" or name == "effort" or level then
+ 		req("@app/screens/chat/shared").open_model_picker()
+ 	elseif name == "new" then
+ 		req("@app/screens/shell/route").new_chat()
+--- /dev/null
 +++ b/screens/panel/branches.luau
 @@ -0,0 +1,123 @@
 +--!strict
@@ -390,7 +615,7 @@
 +end
 +
 +return M
---- a/screens/shell/workbench_config.luau
+--- /dev/null
 +++ b/screens/shell/workbench_config.luau
 @@ -0,0 +1,11 @@
 +--!strict
