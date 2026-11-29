@@ -1,0 +1,405 @@
+--- a/screens/shell/init.luau
++++ b/screens/shell/init.luau
+@@ -172,6 +172,9 @@
+ 		if route.current:peek().name == "session" then
+ 			local splits: any = boundary.load("@app/screens/shell/split")
+ 			local focused = if splits then splits.focused:peek() else nil
++			if splits and splits.unzoom then
++				splits.unzoom() -- workbench: a maximized pane closes as a pane, not its whole tab
++			end
+ 			if splits and focused and splits.shown:peek() ~= nil then
+ 				splits.close(focused)
+ 				return
+@@ -252,6 +255,100 @@
+ 	end
+ 	runs["shell.toggle_files_tab"] = panel_call("toggle_files")
+ 	runs["shell.toggle_terminal"] = panel_call("toggle_terminal")
++	-- workbench: a new, empty chat (where this one works: its project, device and
++	-- folder) made at once, as a side chat is (screens/chat/lanes `send_first`), and put
++	-- beside this one, focused, its composer waiting for the first message.
++	-- (Put beside it once the chats list it, not before: a chat not listed yet
++	-- isn't a pane the split keeps, nor a page that opens.)
++	local split_pending = ui.state("iterm_panes_pending", nil :: { id: string, beside: string, side: string }?)
++	ui.effect(function()
++		local p = split_pending:get()
++		if not p then
++			return
++		end
++		for _, c in sessions.now:get().chats do
++			if c.id == p.id then
++				split_pending:set(nil)
++				local splits: any = boundary.load("@app/screens/shell/split")
++				if splits then
++					splits.drop(p.id, p.beside, p.side, true)
++				end
++				return
++			end
++		end
++	end)
++	local function split_new(side: string)
++		local splits: any = boundary.load("@app/screens/shell/split")
++		local store: any = boundary.load("@app/screens/chat/store")
++		local here = route.session:peek()
++		local focused = if splits then splits.focused:peek() else nil
++		if not (splits and store and here and focused) or not splits.can_take("") then
++			return
++		end
++		splits.unzoom()
++		local id = store.new_id()
++		sessions.create({
++			id = id,
++			project = here.project,
++			device = here.device,
++			cwd = here.cwd,
++			no_project = here.project == nil or nil,
++		}):after(function()
++			split_pending:set({ id = id, beside = focused, side = side })
++		end, function()
++			ds.toast.show { title = "Couldn't make a new chat to split with", tone = "warning" }
++		end)
++	end
++	-- workbench: a chat that finishes a turn, any project or device, opens as a pane
++	-- beside the one focused, without taking focus. "Finished" as the done chime hears it
++	-- (screens/settings/chimes): its `turn` mark moving while it isn't busy. The chats
++	-- as first seen ring nothing, so a launch or reload opens nothing.
++	-- ponytail: no SETTLE wait as the chime has; a finish followed at once by a new turn
++	-- may still pop in. Add the chime's settle if that's noisy.
++	local seen_turns: { [string]: string }? = nil
++	ui.effect(function()
++		local chats = sessions.now:get().chats or {}
++		local first = seen_turns == nil
++		local was: { [string]: string } = seen_turns or {}
++		local now: { [string]: string } = {}
++		local finished: { string } = {}
++		for _, c in chats do
++			if c.turn then
++				now[c.id] = c.turn
++				local busy = c.status == "working" or c.status == "waiting" or c.status == "input" or c.status == "failed"
++				if not first and c.turn ~= was[c.id] and c.turn_fresh ~= false and not busy then
++					table.insert(finished, c.id)
++				end
++			end
++		end
++		seen_turns = now
++		if #finished == 0 then
++			return
++		end
++		local splits: any = boundary.load("@app/screens/shell/split")
++		local focused = if splits then splits.focused:peek() else nil
++		-- (Not while a pane is maximized: adding one would put the whole split back.)
++		if not focused or splits.zoomed:peek() ~= nil then
++			return
++		end
++		for _, id in finished do
++			if id ~= focused and not table.find(splits.members:peek(), id) and splits.can_take(id) then
++				splits.drop(id, focused, "right", false)
++			end
++		end
++	end)
++	runs["shell.split_right"] = function()
++		split_new("right")
++	end
++	runs["shell.split_down"] = function()
++		split_new("bottom")
++	end
++	runs["shell.zoom_pane"] = function()
++		local splits: any = boundary.load("@app/screens/shell/split")
++		if splits and splits.toggle_zoom then
++			splits.toggle_zoom()
++		end
++	end
+ 	-- ⌘/: the composer's model picker (a focused code editor keeps ⌘/ for
+ 	-- its comments: it takes the key first).
+ 	runs["shell.model_picker"] = function()
+--- a/screens/shell/keys.luau
++++ b/screens/shell/keys.luau
+@@ -42,6 +42,11 @@
+ 	{ id = "shell.toggle_files", title = "Toggle panel", key = "cmd+r", group = "Panels", menu = "View", reserved = true },
+ 	{ id = "shell.toggle_files_tab", title = "Toggle files", key = "cmd+e", group = "Panels", menu = "View", reserved = true },
+ 	{ id = "shell.toggle_terminal", title = "Toggle terminal", key = "cmd+j", group = "Panels", menu = "View", reserved = true },
++	-- workbench: iTerm's panes (a new chat beside this one; one pane maximized), on
++	-- iTerm's keys: ⌘D is free because dictation's default key is cleared below.
++	{ id = "shell.split_right", title = "Split right with new chat", key = "cmd+d", group = "Panels", menu = "View" },
++	{ id = "shell.split_down", title = "Split down with new chat", key = "cmd+shift+d", group = "Panels", menu = "View" },
++	{ id = "shell.zoom_pane", title = "Maximize pane", key = "cmd+shift+enter", group = "Panels", menu = "View", rule = true },
+ 	-- (The browser tab's own command, screens/panel/browser: listed here so
+ 	-- Settings shows it and no other takes its key; it acts while a browser
+ 	-- tab shows.)
+@@ -65,7 +70,9 @@
+ 		{ id = "shell.settings", title = "Settings", key = "cmd+,", group = "App", menu = "Application", reserved = true },
+ 		{ id = "shell.find", title = "Find", key = "cmd+f", group = "App", menu = "Edit" },
+ 		-- (Held: screens/chat/dictation makes its command.)
+-		{ id = "shell.dictate", title = "Hold to dictate", key = "cmd+d", group = "App", menu = "Edit", elsewhere = true },
++		-- workbench: no key by default (⌘D splits); the microphone still dictates, and
++		-- Settings → Shortcuts can give it a key.
++		{ id = "shell.dictate", title = "Hold to dictate", key = "", group = "App", menu = "Edit", elsewhere = true },
+ 		{ id = "shell.close", title = "Close", key = "cmd+w", group = "App", menu = "File", reserved = true },
+ 		-- (No key of their own: Settings → Shortcuts can give them one.)
+ 		{ id = "shell.reload", title = "Reload Zeron", key = "", group = "App", menu = "View" },
+--- a/screens/shell/split.luau
++++ b/screens/shell/split.luau
+@@ -603,10 +603,28 @@
+ 	trees:set(list)
+ end
+ 
++-- workbench: the tab (its key) maximized, its focused chat shown alone. A view only:
++-- `trees` keeps the split, so un-maximizing brings it back as it was.
++M.zoomed = ui.state("iterm_panes_zoomed", nil :: string?)
++function M.unzoom()
++	M.zoomed:set(nil)
++end
++function M.toggle_zoom()
++	local key = M.current_key()
++	if M.zoomed:peek() ~= nil then
++		M.zoomed:set(nil)
++	elseif key and #M.members:peek() >= 2 then
++		M.zoomed:set(key)
++	end
++end
++
+ M.shown = steady(function(): Node?
+ 	local id = M.focused:get()
+ 	local current = M.current:get()
+ 	if not id or not current then
++		return nil
++	end
++	if M.zoomed:get() == key_of(current) then
+ 		return nil
+ 	end
+ 	-- (Its chats deleted since are left out.)
+@@ -913,6 +931,7 @@
+ 	if id == target then
+ 		return
+ 	end
++	M.unzoom() -- workbench: from the whole split, not the one pane maximized
+ 	local focused = M.focused:peek()
+ 	if not focused or not M.can_take(id) then
+ 		return
+@@ -961,6 +980,7 @@
+ 	if not M.can_join(id, key) then
+ 		return
+ 	end
++	M.unzoom() -- workbench
+ 	local list = taken_out(trees:peek(), id, key)
+ 	local out: { Node } = {}
+ 	for _, t in list do
+@@ -977,6 +997,7 @@
+ end
+ 
+ function M.close(id: string)
++	M.unzoom() -- workbench: close the pane out of the whole split
+ 	local shown = M.shown:peek()
+ 	if not shown then
+ 		return
+--- a/screens/shell/palette.luau
++++ b/screens/shell/palette.luau
+@@ -99,7 +99,17 @@
+ 		placeholder = locale.s("shell.palette.search_projects"),
+ 		items = function(): { Item }
+ 			local out: { Item } = {}
++			-- workbench: each project's device named at its end and searchable, so the
++			-- same project on two computers (a laptop and a devbox) tell apart.
++			-- A Cloud machine's project reads "Cloud", as Settings → Projects tells them
++			-- (screens/settings/projects `is_cloud`).
++			local device_names: { [string]: string } = {}
++			for _, d in sessions.devices:get() do
++				device_names[d.id] = if d.cloud or d.platform == "cloud" then "Cloud" else d.name
++			end
+ 			for _, p in sessions.projects:get() do
++				local cloud = string.sub(p.device, 1, 6) == "cloud-" or p.device == "cloud"
++				local device = if cloud then "Cloud" else device_names[p.device] or ""
+ 				table.insert(out, {
+ 					id = `project:{p.id}`,
+ 					label = p.name,
+@@ -108,7 +118,8 @@
+ 					hue = (route.look(p.id) or { hue = route.hue(p.id) }).hue,
+ 					src = (route.look(p.id) or {}).src,
+ 					emoji = (route.look(p.id) or {}).emoji,
+-					keywords = p.path,
++					keywords = `{p.path} {device}`,
++					hint = device,
+ 					verb = locale.s("shell.palette.start"),
+ 					run = function()
+ 						route.new_chat(p.id)
+--- a/screens/shell/add_project.luau
++++ b/screens/shell/add_project.luau
+@@ -32,6 +32,7 @@
+ local cloud = require("@account/cloud")
+ local route = require("@app/screens/shell/route")
+ local view = require("@app/screens/shell/view")
++local workbench_config = require("@app/screens/shell/workbench_config") -- workbench: your settings
+ 
+ local M = {}
+ 
+@@ -860,7 +861,14 @@
+ 			icon = if here then "laptop" else "remote-server",
+ 			hint = if d.online == false and not here then locale.s("shell.add_project.offline") else nil,
+ 			verb = locale.s("shell.add_project.open"),
++			-- workbench: straight into your folder (workbench_config
++			-- `new_project_folder`), not Home and the drives; a path typed (`/`,
++			-- `~/`) still goes anywhere, and Esc back to the devices. Unset: Zeron's own.
+ 			page = function(): Page
++				local folder = workbench_config.new_project_folder
++				if folder and folder ~= "" then
++					return folder_page(d.id, folder, string.match(folder, "([^/]+)/*$") or folder, false, true)
++				end
+ 				return locations_page(d.id, d.name)
+ 			end,
+ 		}
+--- a/screens/panel/home.luau
++++ b/screens/panel/home.luau
+@@ -40,6 +40,7 @@
+ local Previews = require("@app/screens/panel/previews")
+ -- Which finished lanes you've seen (their tabs in front).
+ local lanes_seen = require("@app/screens/panel/lanes_seen")
++local Branches = require("@app/screens/panel/branches") -- workbench: the conversation's fork tree
+ 
+ local M = {}
+ 
+@@ -1271,6 +1272,7 @@
+ 	if sid then
+ 		table.insert(parts, info(sid))
+ 		table.insert(parts, actions(props, sid))
++		table.insert(parts, Branches.Tree(sid)) -- workbench: fork tree, above "Open" (Fork chat, K)
+ 	end
+ 	table.insert(
+ 		parts,
+--- /dev/null
++++ b/screens/panel/branches.luau
+@@ -0,0 +1,122 @@
++--!strict
++-- workbench: the conversation's branches, as a tree on the panel's home.
++-- A branch is a side chat YOU started (Fork chat, K; or New side chat):
++-- `child_kind` nil. Side chats an agent made through Zeron's tools
++-- ("subagent" | "side") are left out. The tree starts at the conversation's
++-- root (walking up from the open chat), so it reads the same from any
++-- branch; the open chat is marked. A row opens that chat in the main window
++-- (route.open_session), where you write the next message. Nothing shows
++-- until the conversation has a branch.
++--
++--   Branches.Tree(sid)   the part, or an empty node
++
++local locale = require("@ds/locale")
++local PanelHome = require("@ds/panel_home")
++local sessions = require("@account/sessions")
++local route = require("@app/screens/shell/route")
++
++local M = {}
++
++-- How far each level sits in from its parent.
++local INDENT = 14
++
++type Row = { id: string, title: string, depth: number, status: string? }
++
++-- The tree around `sid`, root first, depth-first, newest branch first (as
++-- sessions.children lists them). Empty when the root has no branch.
++local function rows(sid: string): { Row }
++	local now = sessions.now:get()
++	local children: { [string]: { any } } = now.children or {}
++	local parent: { [string]: string } = {}
++	for pid, kids in children do
++		for _, k in kids do
++			if k.child_kind == nil then
++				parent[k.id] = pid
++			end
++		end
++	end
++	local root = sid
++	local guard = 0
++	while parent[root] and guard < 64 do
++		root = parent[root]
++		guard += 1
++	end
++	local title = root
++	for _, c in now.chats or {} do
++		if c.id == root then
++			title = c.title
++			break
++		end
++	end
++	local out: { Row } = { { id = root, title = title, depth = 0 } }
++	local function walk(id: string, depth: number)
++		if depth > 16 then
++			return
++		end
++		for _, k in children[id] or {} do
++			if k.child_kind == nil then
++				table.insert(out, { id = k.id, title = k.title, depth = depth, status = k.status })
++				walk(k.id, depth + 1)
++			end
++		end
++	end
++	walk(root, 1)
++	return if #out > 1 then out else {}
++end
++
++function M.Tree(sid: string): Node
++	local list = ui.computed(function(): { Row }
++		return rows(sid)
++	end)
++	return ui.show(
++		function(): boolean
++			return #list:get() > 0
++		end,
++		ui.column {
++			id = "panel-home-branches",
++			w_full = true,
++			gap = "$zeron.list.gap",
++			PanelHome.Heading { label = "Branches" },
++			ui.each(list, function(r: Row, _i: number, row: State<Row>): Node
++				-- (Keyed by id: a row's id and depth stay; its title and status
++				-- are read through `row`, so they change in place.)
++				local here = r.id == sid
++				return ui.row {
++					w_full = true,
++					pl = r.depth * INDENT,
++					PanelHome.Row {
++						id = `panel-branch-{r.id}`,
++						icon = if r.depth == 0 then "chat-round-line" else "git-branch",
++						label = function(): string
++							local t = row:get().title
++							return if t ~= "" then t else locale.s("chat.lanes.side_chat")
++						end,
++						name = r.title,
++						tone = if here then nil else "muted",
++						tooltip = if here then "You are here" else "Open this branch",
++						trail = if here
++							then ui.text { "here", text_size = "$font.size.xs", color = "$accent" }
++							else ui.text {
++								function(): string
++									return if row:get().status == "working" then "working" else ""
++								end,
++								text_size = "$font.size.xs",
++								color = "$text.tertiary",
++							},
++						on_click = if here then nil else function()
++							route.open_session(r.id)
++						end,
++					},
++				}
++			end, {
++				key = function(r: Row): string
++					return r.id
++				end,
++				direction = "column",
++				gap = "$zeron.list.gap",
++			}),
++		}
++	)
++end
++
++return M
+--- /dev/null
++++ b/screens/shell/workbench_config.luau
+@@ -0,0 +1,11 @@
++--!strict
++-- zeron-workbench: your settings. The template's only file meant to differ
++-- between people; install.sh keeps yours when it updates the rest.
++
++return {
++	-- New project (⌘⇧N): picking a device opens this folder straight away,
++	-- instead of Home and the drives (a path typed, `/` or `~/`, still goes
++	-- anywhere; Esc goes back to the devices). nil: Zeron's own picker.
++	-- Example: "~/code" (best at the same place on every device).
++	new_project_folder = nil :: string?,
++}
