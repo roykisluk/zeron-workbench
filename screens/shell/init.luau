@@ -354,9 +354,26 @@ return function(): Node
 	runs["shell.new_tab"] = function()
 		split_new("tab")
 	end
+	-- workbench: whether the panel is open with a terminal tab in front (tracked).
+	-- ponytail: "in front", not "has the keyboard": Zeron doesn't say which field
+	-- has it. With a terminal in front, Esc still stops a run.
+	local function terminal_in_front(): boolean
+		local view: any = boundary.load("@app/screens/shell/view")
+		local pstate: any = boundary.load("@app/screens/panel/state")
+		if not (view and pstate and view.files:get()) then
+			return false
+		end
+		local c = route.current:get()
+		local ps = pstate.sessions:get()[pstate.key(c.session, c.project) or ""]
+		for _, t in (ps and ps.tabs) or {} do
+			if t.id == ps.active and t.kind == "terminal" then
+				return true
+			end
+		end
+		return false
+	end
 	-- workbench: Ctrl+C as in Claude Code's terminal: a draft is cleared;
-	-- an empty one stops the focused chat's run. (Not reserved, so a focused
-	-- terminal gets Ctrl+C first.)
+	-- an empty one stops the focused chat's run.
 	runs["shell.ctrl_c"] = function()
 		local shared: any = boundary.load("@app/screens/chat/shared")
 		if shared and shared.text:peek() ~= "" then
@@ -463,7 +480,11 @@ return function(): Node
 				id = k.id,
 				title = keys.title(k),
 				menu = k.menu,
-				key = keys.key(k.id),
+				-- workbench: Ctrl+C has no key while a terminal is in front in the
+				-- panel, so the terminal gets it (a command can't hand a key on).
+				key = if k.id == "shell.ctrl_c" then function(): string
+					return if terminal_in_front() then "" else keys.combo(k.id)
+				end else keys.key(k.id),
 				reserved = k.reserved,
 				run = function()
 					local sidebar: any = boundary.load("@app/screens/shell/sidebar")

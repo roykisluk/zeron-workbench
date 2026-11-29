@@ -9,10 +9,10 @@ copy keeps `new_project_folder = nil`.
   then `./install.sh` (it keeps the installed `workbench_config.luau`). Editing a kept template
   makes it a preview again: press Keep in Zeron after each install.
 - **Regenerate `zeron.patch` after any change**, against the Zeron app's own files:
-  seven overridden files (`screens/shell/{init,keys,split,palette,add_project}.luau`,
-  `screens/panel/home.luau`, `screens/chat/zeron_commands.luau`) as `diff -u --label a/F --label b/F $UI/F F`, plus the two new files
+  eight overridden files (`screens/shell/{init,keys,split,palette,add_project}.luau`,
+  `screens/panel/home.luau`, `screens/chat/{zeron_commands,completions}.luau`) as `diff -u --label a/F --label b/F $UI/F F`, plus the two new files
   (`screens/panel/branches.luau`, `screens/shell/workbench_config.luau`) against `/dev/null`.
-  Check: copy Zeron's seven originals into a temp dir, `patch -p1`, `cmp` every file.
+  Check: copy Zeron's eight originals into a temp dir, `patch -p1`, `cmp` every file.
 - Mark every change in Zeron's code with a `workbench:` comment.
 - Check a change with Zeron's MCP (`zeron mcp`): `template_status {id: "workbench"}` must show
   no `file_errors`; `describe_elements` lists element ids the window has built
@@ -57,3 +57,23 @@ copy keeps `new_project_folder = nil`.
 - **2026-11-29 — `/rename New title`** → `of_text` takes the rest of the line (one line only) and
   returns `rename <title>`; `run` calls `@account/sessions`.rename(id, title≤200), the same call the
   sidebar's inline rename saves with. Bare `/rename` still opens the inline field.
+- **2026-11-29 — tested live (System Events keystrokes + screencapture; Zeron has no AX tree).**
+  Every `./install.sh` makes the template a **preview again**, and a preview refuses to send to
+  agents: this is the likely cause of the "Your message didn't send" alert (failed send 2 min after
+  an install). Press Keep after every install (toast, then the "Keep Workbench?" dialog).
+- **`/effort high` set nothing** → `ui.state("chat_effort")` from another module is a *separate*
+  state (debug toast showed mine "high", composer's still Low), and `store.configure` for
+  model/effort is undone by the next send (they're DRAFTED). Fix: write `shared.picks[chat]`
+  (what the picker does) and set `store.session` to a clone so the composer's follow-effect re-reads
+  it. Catalog values are `claude-code/<id>`, sessions may hold either form: match by suffix.
+- **Enter on `/clear` inserted the agent's chip** → with the `/` list open, Enter takes the top row,
+  which was the agent's terminal-only `/clear`. Fix: override `completions.luau` to drop agent rows
+  named in `zeron_commands.WINS`. (`/effort high` dodged it: the space closes the list.)
+- **Ctrl+C never reached the panel terminal** → menu-key commands beat the terminal, and a command
+  returning `false` does NOT pass the key on (tested: `sleep` ran to the end). Fix: Ctrl+C's `key` is
+  a function returning "" while the panel is open with a terminal tab active (`view.files`,
+  `panel/state` sessions[key].active). Zeron exposes no "which field has focus", so "in front" is
+  the proxy. Also: Ctrl+C acts on the main chat even when typing in a side-chat tab (same cause).
+- Verified working: `/effort high`, `/model haiku|sonnet`, `/rename X`, `/copy`, `/clear`, `/resume`,
+  `/btw Q` (fork copies up to the last *finished* reply), `/compact` (agent's; Zeron's "Sending…"
+  label lingers after it, Zeron's own), ⌘T, Ctrl+C clear/stop/terminal.
