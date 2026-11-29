@@ -22,7 +22,7 @@ M.CATALOG = {
 	{ name = "settings", detail = "Zeron: open settings", chat = false },
 	{ name = "files", detail = "Zeron: open project files", chat = true },
 	{ name = "terminal", detail = "Zeron: open a terminal", chat = true },
-	{ name = "rename", detail = "Zeron: rename this conversation", chat = true },
+	{ name = "rename", detail = "Zeron: rename this conversation (/rename New title)", chat = true },
 	{ name = "stop", detail = "Zeron: stop the active run", chat = true },
 	-- workbench: `/effort` alone opens the picker; `/effort high` sets it.
 	{ name = "effort", detail = "Zeron: set reasoning effort (/effort high)", chat = true },
@@ -50,7 +50,7 @@ function M.rows(taken: { [string]: boolean }, in_chat: boolean): { any }
 		table.insert(out, {
 			value = name,
 			label = `/{name}`,
-			detail = if c.name == "effort" then c.detail else locale.s(`chat.zeron_commands.{c.name}`), -- workbench: no locale key
+			detail = if c.name == "effort" or c.name == "rename" then c.detail else locale.s(`chat.zeron_commands.{c.name}`), -- workbench: no locale key
 			icon = "command",
 			-- (Taken, its token goes: ds/mention_tokens.)
 			consume = true,
@@ -63,15 +63,19 @@ end
 -- The command a whole draft is, if any: its own token, nothing before it
 -- (a draft indented is words, as Zeron's reads it), only space after.
 function M.of_text(text: string, rows: { any }): string?
-	-- workbench: `/effort high` carries its word: "effort high" goes to run.
-	local token, arg = string.match(text, "^/([%w%./_:%-]+)%s*(%w*)%s*$")
+	-- workbench: `/effort high` and `/rename A title` carry their words:
+	-- "effort high", "rename A title" go to run.
+	local token, arg = string.match(text, "^/([%w%./_:%-]+)%s*(.-)%s*$")
 	if not token then
 		return nil
 	end
 	for _, r in rows do
 		if r.zeron and r.value == token then
-			if r.zeron == "effort" and arg ~= "" then
+			if r.zeron == "effort" and string.match(arg, "^%w+$") then
 				return `effort {string.lower(arg)}`
+			end
+			if r.zeron == "rename" and arg ~= "" and not string.find(arg, "\n") then
+				return `rename {arg}`
 			end
 			return if arg == "" then r.zeron else nil
 		end
@@ -107,6 +111,12 @@ function M.run(name: string, session: string?)
 	local req: any = require
 	-- workbench: "effort <level>" from of_text.
 	local level = string.match(name, "^effort (%w+)$")
+	-- workbench: "rename <title>" renames at once, as Claude Code's terminal does.
+	local title = string.match(name, "^rename (.+)$")
+	if title and session then
+		req("@account/sessions").rename(session, string.sub(title, 1, 200))
+		return
+	end
 	if level and session and set_effort(session, level) then
 		return
 	end

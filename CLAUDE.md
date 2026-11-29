@@ -54,3 +54,6 @@ copy keeps `new_project_folder = nil`.
   49), so the send was refused before the engine. The generic text is shown by the main composer
   and by a lane tab (`lane_tab.luau` `failed`, which hides the reason unless the lane is unsent);
   forks opened from Branches are lanes since f40b95f, so check there first if it recurs.
+- **2026-11-29 — `/rename New title`** → `of_text` takes the rest of the line (one line only) and
+  returns `rename <title>`; `run` calls `@account/sessions`.rename(id, title≤200), the same call the
+  sidebar's inline rename saves with. Bare `/rename` still opens the inline field.
