@@ -12,6 +12,7 @@ Made for Zeron 0.3.21.
 - **Devices in ⌘K:** *New chat in…* shows each project's device, and you can search by it. Useful when the same project lives on a laptop and a devbox.
 - **Branches tree:** the side panel's home shows the conversation and every fork you made from it (Fork chat, **K**), nested, with the chat you're in marked. Click a branch to open it and write the next message there. Forks made by agents are left out.
 - **Tabs like iTerm:** ⌘T opens a new chat (same project, device and folder) in a tab of its own. Tabs made this way, and the one you pressed ⌘T in, stay open until you close them; Zeron otherwise keeps only one tab for a chat alone. The browser's New Tab moves to ⌘⇧T.
+- **Empty chats clean themselves up:** a chat ⌘T or ⌘D made and you left without sending anything is deleted when its tab or pane closes or you go elsewhere. Once you send a message it is a normal chat.
 - **Ctrl+C like Claude Code's terminal:** clears the draft; with an empty draft it stops the focused chat's run. While a terminal tab is in front in the panel, Ctrl+C goes to the terminal instead.
 - **Claude Code's slash commands, typed as in the terminal:**
 

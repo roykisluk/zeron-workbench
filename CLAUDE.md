@@ -77,3 +77,10 @@ copy keeps `new_project_folder = nil`.
 - Verified working: `/effort high`, `/model haiku|sonnet`, `/rename X`, `/copy`, `/clear`, `/resume`,
   `/btw Q` (fork copies up to the last *finished* reply), `/compact` (agent's; Zeron's "Sending…"
   label lingers after it, Zeron's own), ⌘T, Ctrl+C clear/stop/terminal.
+- **2026-11-29 — empty ⌘T/⌘D chats piled up** → `split_new` makes the session before its first
+  message (Zeron's own new-chat page doesn't). Fix: ids it makes go in
+  `ui.persist("workbench_made_empty")` (id → os.time()); an effect deletes one (`sessions.delete`)
+  once it's no longer in any tab/pane nor the route, while still empty: no `turn`, status nil/idle,
+  `updated <= created + 2` (both Unix seconds). Sent to → untracked. Not yet listed → kept 120 s.
+  Tested: ⌘T then ⌘W deleted it; ⌘T, a message, ⌘W kept it. A delete is refused while the template
+  is a preview, and the id is untracked anyway: rare leftover.

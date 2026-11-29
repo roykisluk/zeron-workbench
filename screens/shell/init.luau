@@ -279,6 +279,55 @@ return function(): Node
 			end
 		end
 	end)
+	-- workbench: chats ⌘T/⌘D made before their first message. One left empty and
+	-- no longer shown (its tab or pane closed, or navigated away from) is deleted:
+	-- there's nothing in it. Sent to, it's a chat like any other.
+	-- ponytail: "empty" is no finished turn and no activity since it was made
+	-- (`updated` = `created`); a draft typed but never sent goes with it.
+	local made_empty = ui.persist("workbench_made_empty", {} :: { [string]: number })
+	ui.effect(function()
+		local mine = made_empty:get()
+		if next(mine) == nil then
+			return
+		end
+		local splits: any = boundary.load("@app/screens/shell/split")
+		local shown: { [string]: boolean } = {}
+		local here = route.current:get().session
+		if here then
+			shown[here] = true
+		end
+		if splits then
+			for _, key in splits.tabs:get() do
+				for _, id in splits.panes(key) do
+					shown[id] = true
+				end
+			end
+		end
+		local keep: { [string]: number } = {}
+		local changed = false
+		local listed: { [string]: any } = {}
+		for _, c in sessions.now:get().chats or {} do
+			listed[c.id] = c
+		end
+		for id, made in mine do
+			local c = listed[id]
+			local empty = c ~= nil and c.turn == nil and (c.status == nil or c.status == "idle")
+				and (c.updated or 0) <= (c.created or 0) + 2
+			if c == nil and os.time() - made < 120 then
+				keep[id] = made -- (not listed yet)
+			elseif c ~= nil and empty and shown[id] then
+				keep[id] = made -- still open, still empty: wait
+			elseif c ~= nil and empty then
+				sessions.delete(id)
+				changed = true
+			else
+				changed = true -- sent to (or gone): no longer ours to clean
+			end
+		end
+		if changed then
+			made_empty:set(keep)
+		end
+	end)
 	local function split_new(side: string)
 		local splits: any = boundary.load("@app/screens/shell/split")
 		local store: any = boundary.load("@app/screens/chat/store")
@@ -302,6 +351,9 @@ return function(): Node
 			no_project = here.project == nil or nil,
 		}):after(function()
 			split_pending:set({ id = id, beside = focused, side = side })
+			local mine = table.clone(made_empty:peek()) -- workbench: deleted if left empty
+			mine[id] = os.time()
+			made_empty:set(mine)
 		end, function()
 			ds.toast.show { title = "Couldn't make a new chat to split with", tone = "warning" }
 		end)
