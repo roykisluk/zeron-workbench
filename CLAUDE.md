@@ -29,3 +29,10 @@ copy keeps `new_project_folder = nil`.
   conversation; a side chat's `child_kind` is nil when the person started it, "subagent"/"side"
   when an agent did through Zeron's tools. Zeron's interface code is MIT (Wing), so modified
   copies can be published with its notice.
+- **2026-11-29 — tree rows opened in the main window** → `branches.luau` called
+  `route.open_session`, which swaps the main chat. Fix: `lanes.open(sid, {kind="side_chat", …})`,
+  the call the panel's own side-chat list makes (`screens/panel/init.luau` `open_side`); `lanes`
+  is required lazily at click time, as the panel does. Related, not ours: typed `/rename` goes to
+  the agent as plain words — Zeron renames its own command `/zeron:rename` when the agent lists
+  one with that name, and only commands *picked* from the `/` list run
+  (`screens/chat/zeron_commands.luau`, `invocations.luau`). Claude Code's `/rename` is TUI-only.

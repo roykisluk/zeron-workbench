@@ -264,17 +264,17 @@
  	end
  	table.insert(
  		parts,
---- /dev/null
+--- a/screens/panel/branches.luau
 +++ b/screens/panel/branches.luau
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,123 @@
 +--!strict
 +-- workbench: the conversation's branches, as a tree on the panel's home.
 +-- A branch is a side chat YOU started (Fork chat, K; or New side chat):
 +-- `child_kind` nil. Side chats an agent made through Zeron's tools
 +-- ("subagent" | "side") are left out. The tree starts at the conversation's
 +-- root (walking up from the open chat), so it reads the same from any
-+-- branch; the open chat is marked. A row opens that chat in the main window
-+-- (route.open_session), where you write the next message. Nothing shows
++-- branch; the open chat is marked. A row opens that chat as a tab in this
++-- panel (lanes.open, as the panel's own side chats do). Nothing shows
 +-- until the conversation has a branch.
 +--
 +--   Branches.Tree(sid)   the part, or an empty node
@@ -282,7 +282,6 @@
 +local locale = require("@ds/locale")
 +local PanelHome = require("@ds/panel_home")
 +local sessions = require("@account/sessions")
-+local route = require("@app/screens/shell/route")
 +
 +local M = {}
 +
@@ -373,7 +372,9 @@
 +								color = "$text.tertiary",
 +							},
 +						on_click = if here then nil else function()
-+							route.open_session(r.id)
++							-- (Looked up as it runs: the panel loads lanes lazily.)
++							local lanes: any = (require :: any)("@app/screens/chat/lanes")
++							lanes.open(sid, { kind = "side_chat", id = r.id, title = row:peek().title })
 +						end,
 +					},
 +				}
@@ -389,7 +390,7 @@
 +end
 +
 +return M
---- /dev/null
+--- a/screens/shell/workbench_config.luau
 +++ b/screens/shell/workbench_config.luau
 @@ -0,0 +1,11 @@
 +--!strict

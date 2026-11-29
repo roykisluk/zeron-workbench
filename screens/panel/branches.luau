@@ -4,8 +4,8 @@
 -- `child_kind` nil. Side chats an agent made through Zeron's tools
 -- ("subagent" | "side") are left out. The tree starts at the conversation's
 -- root (walking up from the open chat), so it reads the same from any
--- branch; the open chat is marked. A row opens that chat in the main window
--- (route.open_session), where you write the next message. Nothing shows
+-- branch; the open chat is marked. A row opens that chat as a tab in this
+-- panel (lanes.open, as the panel's own side chats do). Nothing shows
 -- until the conversation has a branch.
 --
 --   Branches.Tree(sid)   the part, or an empty node
@@ -13,7 +13,6 @@
 local locale = require("@ds/locale")
 local PanelHome = require("@ds/panel_home")
 local sessions = require("@account/sessions")
-local route = require("@app/screens/shell/route")
 
 local M = {}
 
@@ -104,7 +103,9 @@ function M.Tree(sid: string): Node
 								color = "$text.tertiary",
 							},
 						on_click = if here then nil else function()
-							route.open_session(r.id)
+							-- (Looked up as it runs: the panel loads lanes lazily.)
+							local lanes: any = (require :: any)("@app/screens/chat/lanes")
+							lanes.open(sid, { kind = "side_chat", id = r.id, title = row:peek().title })
 						end,
 					},
 				}
